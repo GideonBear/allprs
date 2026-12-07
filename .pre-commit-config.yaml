@@ -44,7 +44,7 @@ repos:
         args: [--pytest-test-first]
 
   - repo: https://github.com/GideonBear/pre-commit-hooks
-    rev: v3.0.0
+    rev: v3.0.1
     hooks:
       # General
       - id: pre-commit-ci-skip
@@ -127,7 +127,7 @@ repos:
           - ghtoken==0.1.2
 
   - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: v2.31.3
+    rev: v2.31.4
     hooks:
       - id: pyproject-fmt
 
@@ -138,7 +138,7 @@ repos:
         args: [src]
 
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.13.10
+    rev: 0.13.13
     hooks:
       - id: uv-lock
 
