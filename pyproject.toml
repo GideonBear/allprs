@@ -30,7 +30,7 @@ urls.homepage = "https://github.com/GideonBear/allprs"
 scripts.allprs = "allprs.main:main"
 
 [tool.ruff]
-format.preview = true
+preview = true
 format.nested-string-quote-style = "preferred"
 lint.select = [
     "ALL",
@@ -56,7 +56,6 @@ lint.flake8-tidy-imports.ban-relative-imports = "all"  # For consistency
 lint.isort.combine-as-imports = true
 lint.isort.lines-after-imports = 2
 lint.isort.required-imports = [ "from __future__ import annotations" ]
-lint.preview = true
 
 [tool.pyproject-fmt]
 indent = 4
