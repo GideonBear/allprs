@@ -443,7 +443,8 @@ class Runner:
                 )
             except RequestFailed as err:
                 self.warnings.append(
-                    f"Failed to approve, and thus didn't merge, {pr.html_url} : {err}"
+                    f"Failed to approve, and thus didn't merge, "
+                    f"{pr.html_url} : {format_request_error(err)}"
                 )
                 return
 
@@ -455,13 +456,18 @@ class Runner:
                 merge_method="squash",
             )
         except RequestFailed as err:
-            self.warnings.append(f"Failed to merge {pr.html_url} : {err}")
+            self.warnings.append(
+                f"Failed to merge {pr.html_url} : {format_request_error(err)}"
+            )
             return
 
         try:
             await self.delete_branch(pr)
         except RequestFailed as err:
-            self.warnings.append(f"Failed to delete branch for {pr.html_url} : {err}")
+            self.warnings.append(
+                f"Failed to delete branch for {pr.html_url} : "
+                f"{format_request_error(err)}"
+            )
             return
 
     async def close(self, pr: PullRequest) -> None:
@@ -474,7 +480,9 @@ class Runner:
                 state="closed",
             )
         except RequestFailed as err:
-            self.warnings.append(f"Failed to close {pr.html_url} : {err}")
+            self.warnings.append(
+                f"Failed to close {pr.html_url} : {format_request_error(err)}"
+            )
             return
 
         self.warnings.append(f"Closed {pr.html_url}")
@@ -482,7 +490,10 @@ class Runner:
         try:
             await self.delete_branch(pr)
         except RequestFailed as err:
-            self.warnings.append(f"Failed to delete branch for {pr.html_url} : {err}")
+            self.warnings.append(
+                f"Failed to delete branch for {pr.html_url} : "
+                f"{format_request_error(err)}"
+            )
             return
 
     async def delete_branch(self, pr: PullRequest, *, force: bool = False) -> None:
@@ -510,6 +521,25 @@ class Runner:
             repo=pr.head.repo.name,
             ref=f"heads/{pr.head.ref}",
         )
+
+
+def get_error_message(err: RequestFailed) -> str | None:
+    try:
+        data: object = err.response.json()
+    except ValueError:
+        return None
+    if isinstance(data, dict):
+        message = data.get("message")
+        if isinstance(message, str):
+            return message
+    return None
+
+
+def format_request_error(err: RequestFailed) -> str:
+    message = get_error_message(err)
+    if message is not None:
+        return f"{err} ({message})"
+    return str(err)
 
 
 def print_diff(diff: str) -> None:
