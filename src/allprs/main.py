@@ -8,6 +8,7 @@ import subprocess
 import sys
 import webbrowser
 from asyncio import Event, Future, Task
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -106,6 +107,9 @@ class Runner:
             ]
         ] = asyncio.Queue()
         self.follow_tasks: asyncio.TaskGroup
+        self.merge_locks: defaultdict[tuple[str, str, str], asyncio.Lock] = defaultdict(
+            asyncio.Lock
+        )
         self.quit = Event()
         self.login = self.gh.rest.users.get_authenticated().parsed_data.login
         self.warnings: list[str] = []
@@ -448,13 +452,20 @@ class Runner:
                 )
                 return
 
+        # Prevent merges to the same base branch at the same time, as those
+        #  will result in GitHub rejecting all except one with an HTTP 405 error
+        #  while it recalculates mergeability
+        lock = self.merge_locks[
+            pr.base.repo.owner.login, pr.base.repo.name, pr.base.ref
+        ]
         try:
-            await self.gh.rest.pulls.async_merge(
-                owner=pr.base.repo.owner.login,
-                repo=pr.base.repo.name,
-                pull_number=pr.number,
-                merge_method="squash",
-            )
+            async with lock:
+                await self.gh.rest.pulls.async_merge(
+                    owner=pr.base.repo.owner.login,
+                    repo=pr.base.repo.name,
+                    pull_number=pr.number,
+                    merge_method="squash",
+                )
         except RequestFailed as err:
             self.warnings.append(
                 f"Failed to merge {pr.html_url} : {format_request_error(err)}"
