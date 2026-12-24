@@ -10,11 +10,14 @@ import webbrowser
 from asyncio import Event, Future, Task
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import timedelta
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Literal
 
 from ghtoken import get_ghtoken
 from githubkit import GitHub
 from githubkit.exception import RequestFailed
+from githubkit.retry import RETRY_DEFAULT, RetryChainDecision, RetryOption
 
 from allprs import config
 from allprs.config import pr_queries
@@ -30,12 +33,20 @@ from allprs.utils import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
+    from githubkit.exception import GitHubException
     from githubkit_schemas.latest.models import (
         CheckRun,
         Commit,
         IssueSearchResultItem,
         PullRequest,
     )
+
+
+MAX_MERGE_405_RETRIES = 3
+TRANSIENT_MERGE_405_MESSAGES = frozenset({
+    "Base branch was modified. Review and try the merge again.",
+    "Pull Request is not mergeable",
+})
 
 
 class Args(argparse.Namespace):
@@ -96,7 +107,10 @@ class Runner:
                 self.title = args.urls_or_titles[0]
 
         token = get_ghtoken()
-        self.gh = GitHub(token)
+        self.gh = GitHub(
+            token,
+            auto_retry=RetryChainDecision(RETRY_DEFAULT, retry_transient_merge_405),
+        )
         self.queue: asyncio.Queue[
             list[
                 tuple[
@@ -532,6 +546,19 @@ class Runner:
             repo=pr.head.repo.name,
             ref=f"heads/{pr.head.ref}",
         )
+
+
+def retry_transient_merge_405(exc: GitHubException, retry_count: int) -> RetryOption:
+    if retry_count >= MAX_MERGE_405_RETRIES or not isinstance(exc, RequestFailed):
+        return RetryOption(do_retry=False)
+    if (
+        exc.request.method == "PUT"
+        and exc.request.url.path.endswith("/merge")
+        and exc.response.status_code == HTTPStatus.METHOD_NOT_ALLOWED
+        and get_error_message(exc) in TRANSIENT_MERGE_405_MESSAGES
+    ):
+        return RetryOption(do_retry=True, retry_after=timedelta(seconds=2**retry_count))
+    return RetryOption(do_retry=False)
 
 
 def get_error_message(err: RequestFailed) -> str | None:
