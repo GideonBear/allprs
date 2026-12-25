@@ -44,7 +44,7 @@ repos:
         args: [--pytest-test-first]
 
   - repo: https://github.com/GideonBear/pre-commit-hooks
-    rev: v3.0.0
+    rev: v3.0.1
     hooks:
       # General
       - id: pre-commit-ci-skip
@@ -104,7 +104,7 @@ repos:
   # Python
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         args: [--fix]
@@ -116,18 +116,18 @@ repos:
       - id: ruff-format
 
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v2.4.1
+    rev: v2.5.0
     hooks:
       - id: mypy
         pass_filenames: false # Check all files to be thorough
         args: [.] # Removes default `--ignore-missing-imports`
         additional_dependencies:
+          - ghtoken==0.1.2
           - githubkit==0.17.1
           - prompt-toolkit==3.0.53
-          - ghtoken==0.1.2
 
   - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: v2.31.3
+    rev: v2.31.6
     hooks:
       - id: pyproject-fmt
 
@@ -138,7 +138,7 @@ repos:
         args: [src]
 
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.13.10
+    rev: 0.14.0
     hooks:
       - id: uv-lock
 
