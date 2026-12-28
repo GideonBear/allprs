@@ -44,13 +44,14 @@ repos:
         args: [--pytest-test-first]
 
   - repo: https://github.com/GideonBear/pre-commit-hooks
-    rev: v3.0.0
+    rev: v4.0.0
     hooks:
       # General
       - id: pre-commit-ci-skip
       # Gha
       - id: gha-pin
       # Python
+      - id: typecheck-group
       - id: pre-commit-additional-dependencies
       # General - post
       - id: pre-commit-config-fmt
@@ -122,9 +123,9 @@ repos:
         pass_filenames: false # Check all files to be thorough
         args: [.] # Removes default `--ignore-missing-imports`
         additional_dependencies:
+          - ghtoken==0.1.2
           - githubkit==0.17.1
           - prompt-toolkit==3.0.53
-          - ghtoken==0.1.2
 
   - repo: https://github.com/tox-dev/pyproject-fmt
     rev: v2.31.3
