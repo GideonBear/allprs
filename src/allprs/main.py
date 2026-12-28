@@ -42,6 +42,8 @@ if TYPE_CHECKING:
     )
 
 
+NEW_COMMIT_TIMEOUT = timedelta(seconds=2)
+PRE_COMMIT_CI_AUTOFIX_TIMEOUT = timedelta(seconds=10)
 MAX_MERGE_405_RETRIES = 3
 TRANSIENT_MERGE_405_MESSAGES = frozenset({
     "Base branch was modified. Review and try the merge again.",
@@ -246,9 +248,8 @@ class Runner:
                 # If it failed...
                 if state == "failure":
                     # ...and there's a new commit made since the failure...
-                    await asyncio.sleep(2)
-                    new_commit = await self.get_last_commit(pr)
-                    if commit.sha != new_commit.sha:
+                    new_commit = await self.wait_for_new_commit(pr, commit)
+                    if new_commit is not None:
                         # ...continue with the new commit
                         commit = new_commit
                         # Wait until new checks are started to avoid
@@ -257,6 +258,36 @@ class Runner:
                         continue
                 # We assume any other states will never result in a new commit
                 return state, fail_example
+
+    async def wait_for_new_commit(
+        self, pr: PullRequest, commit: Commit
+    ) -> Commit | None:
+        # pre-commit.ci reports its failure seconds before it pushes its autofix
+        timeout = (
+            PRE_COMMIT_CI_AUTOFIX_TIMEOUT
+            if await self.pre_commit_ci_failed(pr, commit)
+            else NEW_COMMIT_TIMEOUT
+        )
+        deadline = asyncio.get_running_loop().time() + timeout.total_seconds()
+        while True:
+            await asyncio.sleep(2)
+            new_commit = await self.get_last_commit(pr)
+            if commit.sha != new_commit.sha:
+                return new_commit
+            if asyncio.get_running_loop().time() >= deadline:
+                return None
+
+    async def pre_commit_ci_failed(self, pr: PullRequest, commit: Commit) -> bool:
+        assert pr.base.repo.owner is not None  # ruff:ignore[assert]
+        status = await self.gh.rest.repos.async_get_combined_status_for_ref(
+            owner=pr.base.repo.owner.login,
+            repo=pr.base.repo.name,
+            ref=commit.sha,
+        )
+        return any(
+            s.context.startswith("pre-commit.ci") and s.state in {"failure", "error"}
+            for s in status.parsed_data.statuses
+        )
 
     async def get_last_commit(self, pr: PullRequest) -> Commit:
         assert pr.base.repo.owner is not None  # ruff:ignore[assert]
