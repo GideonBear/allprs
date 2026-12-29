@@ -124,7 +124,7 @@ repos:
         args: [.] # Removes default `--ignore-missing-imports`
         additional_dependencies:
           - ghtoken==0.1.2
-          - githubkit==0.17.1
+          - githubkit==0.18.1
           - prompt-toolkit==3.0.53
 
   - repo: https://github.com/tox-dev/pyproject-fmt
