@@ -193,11 +193,15 @@ class Runner:
         await self.do_pr_set(all_prs)
 
     async def do_pr_urls(self, urls: list[str]) -> None:
-        all_prs: Iterable[PullRequest] = await asyncio.gather(*[
-            self.get_pr_from_url(url) for url in urls
-        ])
+        all_prs = await asyncio.gather(*[self.get_pr_from_url(url) for url in urls])
+        open_prs: list[PullRequest] = []
+        for pr in all_prs:
+            if pr.merged:
+                self.warnings.append(f"Skipping already merged PR {pr.html_url}")
+                continue
+            open_prs.append(pr)
 
-        await self.do_pr_set(all_prs)
+        await self.do_pr_set(open_prs)
 
     async def get_pr_from_url(self, url: str) -> PullRequest:
         url = url.removeprefix("https://github.com/")
