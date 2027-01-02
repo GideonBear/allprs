@@ -36,7 +36,6 @@ if TYPE_CHECKING:
     from githubkit.exception import GitHubException
     from githubkit_schemas.latest.models import (
         CheckRun,
-        Commit,
         IssueSearchResultItem,
         PullRequest,
     )
@@ -226,11 +225,15 @@ class Runner:
     ) -> None:
         # Query the diff only after status checks are done, because new commits can get
         #  pushed by pre-commit.ci and similar
-        statuses = await asyncio.gather(*[self.wait_for_status(pr) for pr in title_prs])
+        status_results = await asyncio.gather(*[
+            self.wait_for_status(pr) for pr in title_prs
+        ])
+        refreshed_prs = [pr for pr, _status in status_results]
+        statuses = [status for _pr, status in status_results]
 
-        diffs = await asyncio.gather(*[self.get_diff(pr) for pr in title_prs])
+        diffs = await asyncio.gather(*map(self.get_diff, refreshed_prs))
 
-        title_prs_full = map(FullPr, title_prs, diffs, statuses, strict=True)
+        title_prs_full = map(FullPr, refreshed_prs, diffs, statuses, strict=True)
         diff_groups: dict[str, list[FullPr]] = group_by(
             lambda x: x.diff, title_prs_full
         )
@@ -241,10 +244,12 @@ class Runner:
             (title, diff, diff_prs) for diff, diff_prs in diff_groups.items()
         ])
 
-    async def wait_for_status(self, pr: PullRequest) -> tuple[str, str | None]:
-        commit = await self.get_last_commit(pr)
+    async def wait_for_status(
+        self, pr: PullRequest
+    ) -> tuple[PullRequest, tuple[str, str | None]]:
+        pr = await self.refresh_pr(pr)
         while True:
-            state, fail_example = await self.get_status(pr, commit)
+            state, fail_example = await self.get_status(pr)
             if state == "pending":
                 await asyncio.sleep(5)
             else:
@@ -252,69 +257,63 @@ class Runner:
                 # If it failed...
                 if state == "failure":
                     # ...and there's a new commit made since the failure...
-                    new_commit = await self.wait_for_new_commit(pr, commit)
-                    if new_commit is not None:
+                    new_pr = await self.wait_for_new_commit(pr)
+                    if new_pr is not None:
                         # ...continue with the new commit
-                        commit = new_commit
+                        pr = new_pr
                         # Wait until new checks are started to avoid
                         #  seeing "success" before any checks were added
                         await asyncio.sleep(5)
                         continue
                 # We assume any other states will never result in a new commit
-                return state, fail_example
+                return pr, (state, fail_example)
 
-    async def wait_for_new_commit(
-        self, pr: PullRequest, commit: Commit
-    ) -> Commit | None:
+    async def wait_for_new_commit(self, pr: PullRequest) -> PullRequest | None:
         # pre-commit.ci reports its failure seconds before it pushes its autofix
         timeout = (
             PRE_COMMIT_CI_AUTOFIX_TIMEOUT
-            if await self.pre_commit_ci_failed(pr, commit)
+            if await self.pre_commit_ci_failed(pr)
             else NEW_COMMIT_TIMEOUT
         )
         deadline = asyncio.get_running_loop().time() + timeout.total_seconds()
         while True:
             await asyncio.sleep(2)
-            new_commit = await self.get_last_commit(pr)
-            if commit.sha != new_commit.sha:
-                return new_commit
+            new_pr = await self.refresh_pr(pr)
+            if pr.head.sha != new_pr.head.sha:
+                return new_pr
             if asyncio.get_running_loop().time() >= deadline:
                 return None
 
-    async def pre_commit_ci_failed(self, pr: PullRequest, commit: Commit) -> bool:
+    async def pre_commit_ci_failed(self, pr: PullRequest) -> bool:
         assert pr.base.repo.owner is not None  # ruff:ignore[assert]
         status = await self.gh.rest.repos.async_get_combined_status_for_ref(
             owner=pr.base.repo.owner.login,
             repo=pr.base.repo.name,
-            ref=commit.sha,
+            ref=pr.head.sha,
         )
         return any(
             s.context.startswith("pre-commit.ci") and s.state in {"failure", "error"}
             for s in status.parsed_data.statuses
         )
 
-    async def get_last_commit(self, pr: PullRequest) -> Commit:
+    async def refresh_pr(self, pr: PullRequest) -> PullRequest:
         assert pr.base.repo.owner is not None  # ruff:ignore[assert]
-        return [  # type: ignore[var-annotated, no-any-return]
-            x
-            async for x in self.gh.rest.paginate(
-                self.gh.rest.pulls.async_list_commits,
+        return (
+            await self.gh.rest.pulls.async_get(
                 owner=pr.base.repo.owner.login,
                 repo=pr.base.repo.name,
                 pull_number=pr.number,
             )
-        ][-1]
+        ).parsed_data
 
-    async def get_status(
-        self, pr: PullRequest, commit: Commit
-    ) -> tuple[str, str | None]:
+    async def get_status(self, pr: PullRequest) -> tuple[str, str | None]:
         # TODO(GideonBear): Refactor and split up this function  # ruff:ignore[line-contains-todo, missing-todo-link]
         assert pr.base.repo.owner is not None  # ruff:ignore[assert]
 
         status = await self.gh.rest.repos.async_get_combined_status_for_ref(
             owner=pr.base.repo.owner.login,
             repo=pr.base.repo.name,
-            ref=commit.sha,
+            ref=pr.head.sha,
         )
         status_state = status.parsed_data.state
         if status_state == "pending" and status.parsed_data.total_count == 0:
@@ -327,7 +326,7 @@ class Runner:
             self.gh.rest.checks.async_list_for_ref,
             owner=pr.base.repo.owner.login,
             repo=pr.base.repo.name,
-            ref=commit.sha,
+            ref=pr.head.sha,
             map_func=lambda x: x.parsed_data.check_runs,
         ):
             conclusion = check_run.conclusion
@@ -365,9 +364,10 @@ class Runner:
         ).parsed_data
 
     async def get_diff(self, pr: PullRequest) -> str:
+        assert pr.base.repo.owner is not None  # ruff:ignore[assert]
         resp = await self.gh.arequest(
             "GET",
-            pr.url,
+            f"/repos/{pr.base.repo.owner.login}/{pr.base.repo.name}/compare/{pr.base.sha}...{pr.head.sha}",
             headers={
                 "Accept": "application/vnd.github.diff",
             },
@@ -486,12 +486,37 @@ class Runner:
 
     async def merge(self, pr: PullRequest) -> None:
         assert pr.base.repo.owner is not None  # ruff:ignore[assert]
+        review_id: int | None = None
         if pr.user.login != self.login:
             try:
-                await self.gh.rest.pulls.async_create_review(
+                current_pr = await self.refresh_pr(pr)
+            except RequestFailed as err:
+                self.warnings.append(
+                    f"Failed to check PR state and head SHA, and thus didn't approve "
+                    f"or merge, {pr.html_url} : {format_request_error(err)}"
+                )
+                return
+            if current_pr.state != "open":
+                reason = "already merged" if current_pr.merged else "closed"
+                self.warnings.append(
+                    f"Refusing to approve and merge {pr.html_url} : PR is {reason}"
+                )
+                return
+            if current_pr.head.sha != pr.head.sha:
+                self.warnings.append(
+                    f"Refusing to approve and merge {pr.html_url} : "
+                    f"head commit changed "
+                    f"({pr.head.sha[:7]} -> {current_pr.head.sha[:7]})"
+                )
+                return
+            try:
+                review = await self.gh.rest.pulls.async_create_review(
                     owner=pr.base.repo.owner.login,
                     repo=pr.base.repo.name,
                     pull_number=pr.number,
+                    # Prevents merging when a commit was added in between
+                    #  the check and the merge
+                    commit_id=pr.head.sha,
                     event="APPROVE",
                 )
             except RequestFailed as err:
@@ -500,6 +525,7 @@ class Runner:
                     f"{pr.html_url} : {format_request_error(err)}"
                 )
                 return
+            review_id = review.parsed_data.id
 
         # Prevent merges to the same base branch at the same time, as those
         #  will result in GitHub rejecting all except one with an HTTP 405 error
@@ -513,12 +539,18 @@ class Runner:
                     owner=pr.base.repo.owner.login,
                     repo=pr.base.repo.name,
                     pull_number=pr.number,
+                    sha=pr.head.sha,
                     merge_method="squash",
                 )
         except RequestFailed as err:
             self.warnings.append(
                 f"Failed to merge {pr.html_url} : {format_request_error(err)}"
             )
+            if (
+                review_id is not None
+                and err.response.status_code == HTTPStatus.CONFLICT
+            ):
+                await self.dismiss_review(pr, review_id)
             return
 
         try:
@@ -529,6 +561,22 @@ class Runner:
                 f"{format_request_error(err)}"
             )
             return
+
+    async def dismiss_review(self, pr: PullRequest, review_id: int) -> None:
+        assert pr.base.repo.owner is not None  # ruff:ignore[assert]
+        try:
+            await self.gh.rest.pulls.async_dismiss_review(
+                owner=pr.base.repo.owner.login,
+                repo=pr.base.repo.name,
+                pull_number=pr.number,
+                review_id=review_id,
+                message="PR head commit changed after diff was reviewed",
+            )
+        except RequestFailed as err:
+            self.warnings.append(
+                f"Failed to dismiss approval review for {pr.html_url} : "
+                f"{format_request_error(err)}"
+            )
 
     async def close(self, pr: PullRequest) -> None:
         assert pr.base.repo.owner is not None  # ruff:ignore[assert]
