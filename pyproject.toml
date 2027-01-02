@@ -4,7 +4,7 @@ requires = [ "uv-build>=0.14,<0.15" ]
 
 [project]
 name = "allprs"
-version = "2.4.1"
+version = "2.4.2"
 description = "Approve and merge PRs in bulk"
 readme = "README.md"
 license = "GPL-3.0-only"
